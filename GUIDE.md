@@ -111,7 +111,7 @@ Insert your microSD card into your PC's card reader (recommended for fast multi-
 4. Pick your **MicroSD Drive** (or a local PC folder if you want to copy later).
 5. Leave **`Auto-patch SDK compatibility`** checked (recommended!).
 6. Click **`Extract & Place on SD`**.
-   - KaiVesper-Prep automatically detects `SW1` / `SW2` / `S2E`, copies clean `exefs/` (skipping `main.npdm` while exporting `meta.bin`), pre-bakes universal SDK patches (`FinishStartupLogo`, `MountTemporaryStorage -> RamDisk`, BTI-safe `ProfanityFilter` — leaving Cache storage persistent on microSD via SD Direct Saves), exports `icon.jpg` + `vesper.info`, extracts any bundled Upgrade Pack / DLC into `aoc_XXX.romfs.bin`, and packs `romfs.bin` directly onto your microSD!
+   - KaiVesper-Prep automatically detects `SW1` / `SW2` / `S2E`, copies clean `exefs/` (skipping `main.npdm` while exporting `meta.bin`), adds universal SDK patches (`FinishStartupLogo`, `MountTemporaryStorage -> RamDisk`, BTI-safe `ProfanityFilter` — leaving Cache storage persistent on microSD via SD Direct Saves) as `exefs_patches/*.ips32` (baked into `exefs/sdk` only for ZBIC), exports `icon.jpg` + `vesper.info`, extracts any bundled Upgrade Pack / DLC into `aoc_XXX.romfs.bin`, and packs `romfs.bin` directly onto your microSD!
 
 ### Option B — From unencrypted `exefs/` + `romfs/` folders (Tab 2)
 1. Open **Tab 2 — `ExeFS + RomFS (SW1 / SW2)`**.

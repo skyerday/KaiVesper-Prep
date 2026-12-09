@@ -435,14 +435,34 @@ function detectTempStoragePatch(exefsDir) {
   return detectAutoSdkPatches(exefsDir);
 }
 
-/* Pre-bakes an IPS32 patch directly into an uncompressed NSO0 file on disk (flags &= ~0xBF).
- * Works natively on BOTH stock kaiHEN 20261128.1+ (which skips ZBIC IPS patching on loose exefs/)
- * AND patched kaiHEN 20261117.1 (NS2LFS02)! Returns true if the NSO was modified. */
+/* True when any compressed segment of an NSO0 is ZBIC/zstd, using the same rule as
+ * readNsoSegment (flag 0x80, or flag 0x40 + zstd frame magic). kaiHEN 20261128.1+ LayeredFS
+ * only decodes LZ4 when IPS-patching (codefs_nso.cpp), so these need a pre-baked copy; LZ4
+ * and uncompressed NSOs are patched by kaiHEN itself at load time. */
+function isZbicNso(d) {
+  if (!d || d.length < 0x100 || d.toString('ascii', 0, 4) !== 'NSO0') return false;
+  const flags = d.readUInt32LE(0x0c);
+  if ((flags & 0x07) === 0) return false;
+  if (flags & 0x80) return true;
+  if (!(flags & 0x40)) return false;
+  for (let i = 0; i < 3; i++) {
+    if (!(flags & (1 << i))) continue;
+    const foff = d.readUInt32LE(0x10 + i * 16);
+    if (foff + 4 <= d.length && d.readUInt32LE(foff) === 0xfd2fb528) return true;
+  }
+  return false;
+}
+
+/* Pre-bakes an IPS32 patch directly into an uncompressed NSO0 file on disk (flags &= ~0xBF),
+ * but ONLY for ZBIC-compressed NSOs, which kaiHEN 20261128.1+ cannot IPS-patch at load time.
+ * LZ4 / uncompressed NSOs are left untouched: exefs_patches/<buildId>.ips32 alone applies.
+ * Returns true if the NSO was modified. */
 function bakeIps32IntoNso(nsoPath, ips32Bytes) {
   if (!nsoPath || !fs.existsSync(nsoPath) || !ips32Bytes || ips32Bytes.length < 9) return false;
   if (ips32Bytes.toString('ascii', 0, 5) !== 'IPS32') return false;
   const d = fs.readFileSync(nsoPath);
   if (d.length < 0x100 || d.toString('ascii', 0, 4) !== 'NSO0') return false;
+  if (!isZbicNso(d)) return false;
 
   const segs = [readNsoSegment(d, 0), readNsoSegment(d, 1), readNsoSegment(d, 2)].map(s => ({
     vaddr: s.vaddr,
@@ -735,7 +755,9 @@ function parseNacpCompat(buf) {
     const nul = slice.indexOf(0);
     return (nul >= 0 ? slice.subarray(0, nul) : slice).toString('utf8').trim();
   };
-  const fmt = buf.length > 0x3444 ? buf[0x3444] : 0;
+  // [21.0.0+] TitlesDataFormat lives at 0x3215 (libnx/libounce NacpStruct.titles_data_format).
+  // 1 = raw-DEFLATE NacpLanguageEntry[32] stored as {u16 size; u8 data[]} at offset 0.
+  const fmt = buf[0x3215];
   let langBuf = buf;
   let langCount = 16;
   if (fmt === 1) {
@@ -747,7 +769,18 @@ function parseNacpCompat(buf) {
       }
     } catch { langCount = 0; }
   }
-  for (const idx of [0, 1, 5, 2, 3, 4, 7, 9, 13, 12]) {
+  // KaiVesper's on-console font is ASCII-only (anything else renders as '?'), so prefer the
+  // first language whose title is printable ASCII once trademark symbols are dropped.
+  const PREF_LANGS = [0, 1, 5, 2, 3, 4, 7, 9, 13, 12];
+  const asciiTitle = t => t.replace(/[\u2122\u00ae\u00a9]/g, '').replace(/\s+/g, ' ').trim();
+  for (const idx of [...PREF_LANGS, ...Array.from({length: langCount}, (_, i) => i)]) {
+    if (idx < langCount) {
+      const t = asciiTitle(readCstr(langBuf, idx * 0x300, 0x200));
+      if (t && /^[\x20-\x7e]+$/.test(t)) { out.title = t; break; }
+    }
+  }
+  for (const idx of PREF_LANGS) {
+    if (out.title) break;
     if (idx < langCount) {
       const t = readCstr(langBuf, idx * 0x300, 0x200);
       if (t) { out.title = t; break; }
@@ -1145,7 +1178,7 @@ function prepareNup({nupPath, gameName, outDir = null, sdDrive = null, autoPatch
         fs.mkdirSync(patchDir, {recursive: true});
         fs.writeFileSync(path.join(patchDir, patch.buildId + '.ips32'), patch.bytes);
         const baked = bakeIps32IntoNso(path.join(exefsOut, 'sdk'), patch.bytes);
-        console.log(`      [AUTO-PATCH] Applied ${patch.applied.join(' + ')}: exefs_patches/${patch.buildId}.ips32${baked ? ' + pre-baked into exefs/sdk (kaiHEN 20261128+ compatible!)' : ''}`);
+        console.log(`      [AUTO-PATCH] Applied ${patch.applied.join(' + ')}: exefs_patches/${patch.buildId}.ips32${baked ? ' + pre-baked into ZBIC exefs/sdk' : ''}`);
       } else {
         console.log('      No SDK auto-patches needed (FinishStartupLogo present, no MountTemporaryStorage).');
       }
@@ -1434,7 +1467,7 @@ function prepareSw1({exefsPath = null, romfsPath = null, baseRomfsPath = null, d
             fs.mkdirSync(patchDir, {recursive: true});
             fs.writeFileSync(path.join(patchDir, patch.buildId + '.ips32'), patch.bytes);
             const baked = bakeIps32IntoNso(path.join(finalOut, 'exefs', 'sdk'), patch.bytes);
-            console.log(`      [AUTO-PATCH] Applied ${patch.applied.join(' + ')}: exefs_patches/${patch.buildId}.ips32${baked ? ' + pre-baked into exefs/sdk' : ''}`);
+            console.log(`      [AUTO-PATCH] Applied ${patch.applied.join(' + ')}: exefs_patches/${patch.buildId}.ips32${baked ? ' + pre-baked into ZBIC exefs/sdk' : ''}`);
           }
         } catch (e) {
           console.log('      [WARN] Skipped SDK auto-patch check: ' + e.message);
@@ -1676,10 +1709,10 @@ function patchExistingMtpGames({mtpPath}) {
           const sdkPath = path.join(exefsDir, 'sdk');
           if (bakeIps32IntoNso(sdkPath, patch.bytes)) {
             pushMtpFile(storagePath, `${exefsRel}/exefs`, sdkPath);
-            console.log(`[BAKED]   ${item.label}: uploaded pre-patched exefs/sdk (kaiHEN 20261128+ compatible!)`);
+            console.log(`[BAKED]   ${item.label}: uploaded pre-patched ZBIC exefs/sdk`);
             changed = true;
           } else if (!changed) {
-            console.log(`[OK]      ${item.label}: SDK patch already baked & up to date (${patch.applied.join(' + ')})`);
+            console.log(`[OK]      ${item.label}: SDK patch up to date: exefs_patches/${patch.buildId}.ips32 (${patch.applied.join(' + ')})`);
           }
         } else {
           console.log(`[OK]      ${item.label}: no SDK IPS patch needed`);
@@ -1899,10 +1932,10 @@ function patchExistingSdGames({sdDrive = null, targetDir = null, mtpPath = null}
           changed = true;
         }
         if (bakeIps32IntoNso(path.join(exefsDir, 'sdk'), patch.bytes)) {
-          console.log(`[BAKED]   ${item.label}: pre-patched exefs/sdk (kaiHEN 20261128+ compatible!)`);
+          console.log(`[BAKED]   ${item.label}: pre-patched ZBIC exefs/sdk`);
           changed = true;
         } else if (!changed) {
-          console.log(`[OK]      ${item.label}: SDK patch already baked & up to date (${patch.applied.join(' + ')})`);
+          console.log(`[OK]      ${item.label}: SDK patch up to date: exefs_patches/${patch.buildId}.ips32 (${patch.applied.join(' + ')})`);
         }
       } else {
         console.log(`[OK]      ${item.label}: no SDK IPS patch needed`);
