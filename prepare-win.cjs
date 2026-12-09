@@ -987,6 +987,19 @@ function extractFolderMetaAndIcon(srcExefsDir, outProfileDir) {
   return {title: updates.title || null, hasIcon, wrote};
 }
 
+/* sac_special for an existing profile: what vesper.info already lists, plus anything new.
+ * Profiles made by Prep carry no main.npdm, so a re-patch only sees the static symbol scan,
+ * which finds a few services; replacing the list with it would drop the NPDM-derived ones. */
+function mergeSacSpecial(profileDir, ...lists) {
+  let existing = [];
+  try {
+    const text = fs.readFileSync(path.join(profileDir, 'vesper.info'), 'utf8');
+    const m = text.match(/^sac_special=(.*)$/m);
+    if (m) existing = m[1].split(',').map(s => s.trim()).filter(Boolean);
+  } catch {}
+  return [...new Set([...existing, ...lists.flat()])];
+}
+
 function scanExefsStaticCompat(exefsDir) {
   const out = {ldn: 0, nfc: 0, device_save: 0, sac_special: []};
   try {
@@ -1759,17 +1772,20 @@ function patchExistingMtpGames({mtpPath}) {
       const staticCompat = scanExefsStaticCompat(exefsDir);
       const npdmPath2 = path.join(exefsDir, 'main.npdm');
       const compatUpdates = {};
+      let npdmSac = [];
       if (fs.existsSync(npdmPath2)) {
         const nc = parseNpdmCompat(fs.readFileSync(npdmPath2));
         if (nc.sys_res_mb) compatUpdates.sys_res_mb = nc.sys_res_mb;
         if (nc.ldn) compatUpdates.ldn = 1;
         if (nc.nfc) compatUpdates.nfc = 1;
-        if (nc.sac_special.length) compatUpdates.sac_special = nc.sac_special;
+        npdmSac = nc.sac_special;
       } else {
         if (staticCompat.ldn) compatUpdates.ldn = 1;
         if (staticCompat.nfc) compatUpdates.nfc = 1;
-        if (staticCompat.sac_special.length) compatUpdates.sac_special = staticCompat.sac_special;
       }
+      // Merge with vesper.info's existing list instead of replacing it (see mergeSacSpecial).
+      const mergedSac = mergeSacSpecial(workDir, npdmSac, staticCompat.sac_special);
+      if (mergedSac.length) compatUpdates.sac_special = mergedSac;
       if (Object.keys(compatUpdates).length && writeVesperInfo(workDir, compatUpdates)) {
         pushMtpFile(storagePath, item.relPath, path.join(workDir, 'vesper.info'));
         console.log(`[COMPAT]  ${item.label}: uploaded vesper.info (${(compatUpdates.sac_special || []).join(', ') || 'checked'})`);
@@ -1973,17 +1989,20 @@ function patchExistingSdGames({sdDrive = null, targetDir = null, mtpPath = null}
 
     const staticCompat = scanExefsStaticCompat(exefsDir);
     const compatUpdates = {};
+    let npdmSac = [];
     if (fs.existsSync(path.join(exefsDir, 'main.npdm'))) {
       const nc = parseNpdmCompat(fs.readFileSync(path.join(exefsDir, 'main.npdm')));
       if (nc.sys_res_mb) compatUpdates.sys_res_mb = nc.sys_res_mb;
       if (nc.ldn) compatUpdates.ldn = 1;
       if (nc.nfc) compatUpdates.nfc = 1;
-      if (nc.sac_special.length) compatUpdates.sac_special = nc.sac_special;
+      npdmSac = nc.sac_special;
     } else {
       if (staticCompat.ldn) compatUpdates.ldn = 1;
       if (staticCompat.nfc) compatUpdates.nfc = 1;
-      if (staticCompat.sac_special.length) compatUpdates.sac_special = staticCompat.sac_special;
     }
+    // Merge with vesper.info's existing list instead of replacing it (see mergeSacSpecial).
+    const mergedSac = mergeSacSpecial(item.dir, npdmSac, staticCompat.sac_special);
+    if (mergedSac.length) compatUpdates.sac_special = mergedSac;
     if (Object.keys(compatUpdates).length && writeVesperInfo(item.dir, compatUpdates)) {
       console.log(`[COMPAT]  ${item.label}: updated vesper.info (${(compatUpdates.sac_special || []).join(', ') || 'checked'})`);
       changed = true;
