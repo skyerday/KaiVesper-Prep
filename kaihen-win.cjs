@@ -8,8 +8,8 @@ const {spawn, execFile} = require('node:child_process');
 const {pullMtpTree, pushMtpFile, pushMtpTreeStream} = require('./lib/win-mtp.cjs');
 
 const KAIHEN_RELEASE_TAG = '20261201.1';
-const KAIHEN_SRC_COMMIT = '75b2ab1c1c25028e3181c33dbbfdeb9eec0be8ec';
-const KAIHEN_TAG = '20261208-v14';
+const KAIHEN_SRC_COMMIT = '94ad64a5ee27e68bcd3e2f5610e97c1947a8873f';
+const KAIHEN_TAG = '20261219-v14';
 const KAIHEN_LATEST_FALLBACK_TAG = KAIHEN_RELEASE_TAG;
 const KAIHEN_RELEASE_ZIP_URL = `https://github.com/ouncebrew/kaihen/releases/download/${KAIHEN_RELEASE_TAG}/kaiHEN-${KAIHEN_RELEASE_TAG}.zip`;
 const KAIHEN_SRC_ZIP_URL = `https://github.com/ouncebrew/kaihen/archive/${KAIHEN_SRC_COMMIT}.zip`;
@@ -17,7 +17,7 @@ const DEVKIT_SRC_ZIP_URL = 'https://github.com/ouncebrew/ounce-devkit/archive/re
 const NS2JB_ZIP_URL = 'https://gitlab.com/kurumuz/ns2jb/-/archive/main/ns2jb-main.zip';
 const BUNDLED_PATCH_DIR = path.join(__dirname, 'patches');
 const PATCH_FILES = [
-  'kaivesper-20261208-v14-meta-merge.patch',
+  'kaivesper-20261219-v14-meta-merge.patch',
 ];
 
 const BASE_DATA_DIR = path.join(os.homedir(), '.kaivesper-prep');
@@ -367,7 +367,7 @@ async function patchAndBuildKaihen(opts = {}) {
 
   log('========================================================');
   log(`  KaiVesper Prep — 1-Click Patched kaiHEN Builder (${KAIHEN_TAG})`);
-  log('  Protocol v14 (PR #63 plugin-reload + PR #65 HEN hot-reload + PR #70)');
+  log('  Protocol v14 (PR #47 + #63 plugin-reload + #65 HEN hot-reload + #70/#71/#73/#78)');
   log('  + Built-in LayeredFS + meta.bin auto-merge + loose IPS');
   log('========================================================');
 
@@ -475,9 +475,11 @@ async function patchAndBuildKaihen(opts = {}) {
       'cp bootstrap/build/bootstrap.bin /work/built/bootstrap.bin',
       'cp ro/build/main /work/built/ro_main',
       'cp hen/build/main /work/built/hen_main',
-      'cp attach/build/subsdk /work/built/attach_subsdk',
+      // (as upstream's release: subsdk_fps, with the frame counter, is installed as subsdk; both builds beside it)
+      'cp attach/build/subsdk_fps /work/built/attach_subsdk',
+      'cp attach/build/subsdk /work/built/attach_subsdk_cpu',
       'cp layeredfs/build/builtin-resident.bin /work/built/builtin-resident.bin',
-      'chmod 644 /work/built/bootstrap.bin /work/built/ro_main /work/built/hen_main /work/built/attach_subsdk /work/built/builtin-resident.bin',
+      'chmod 644 /work/built/bootstrap.bin /work/built/ro_main /work/built/hen_main /work/built/attach_subsdk /work/built/attach_subsdk_cpu /work/built/builtin-resident.bin',
       'RES_SZ=$(stat -c%s layeredfs/build/builtin-resident.bin)',
       'HEADROOM=$((32768 - RES_SZ))',
       'echo "  -> Compilation succeeded! Resident size: ${RES_SZ} / 32768 B (headroom: ${HEADROOM} B)"',
@@ -499,8 +501,9 @@ async function patchAndBuildKaihen(opts = {}) {
     const builtRo = path.join(workBuilt, 'ro_main');
     const builtHen = path.join(workBuilt, 'hen_main');
     const builtAttach = path.join(workBuilt, 'attach_subsdk');
+    const builtAttachCpu = path.join(workBuilt, 'attach_subsdk_cpu');
     const builtResident = path.join(workBuilt, 'builtin-resident.bin');
-    for (const f of [builtBoot, builtRo, builtHen, builtAttach]) {
+    for (const f of [builtBoot, builtRo, builtHen, builtAttach, builtAttachCpu]) {
       if (!fs.existsSync(f) || fs.statSync(f).size < 256) {
         throw new Error(`Expected built binary missing or empty: ${f}`);
       }
@@ -527,7 +530,9 @@ async function patchAndBuildKaihen(opts = {}) {
     const sdHen = path.join(outDir, 'sdcard', 'kaihen', 'bin', 'hen', 'main');
     const sdRo = path.join(outDir, 'sdcard', 'kaihen', 'bin', 'ro', 'main');
     const sdAttach = path.join(outDir, 'sdcard', 'kaihen', 'bin', 'attach', 'subsdk');
-    for (const [src, dst] of [[builtHen, sdHen], [builtRo, sdRo], [builtAttach, sdAttach]]) {
+    const sdAttachDir = path.join(outDir, 'sdcard', 'kaihen', 'bin', 'attach');
+    for (const [src, dst] of [[builtHen, sdHen], [builtRo, sdRo], [builtAttach, sdAttach],
+                              [builtAttach, path.join(sdAttachDir, 'subsdk_fps')], [builtAttachCpu, path.join(sdAttachDir, 'subsdk_cpu')]]) {
       fs.mkdirSync(path.dirname(dst), {recursive: true});
       fs.copyFileSync(src, dst);
     }
@@ -587,7 +592,7 @@ async function patchAndBuildKaihen(opts = {}) {
     log(`  ${roTargetRel}  : ${fs.statSync(sdRo).size} B (sha256 ${meta.sha256[roTargetRel].slice(0, 12)}...)`);
     log(`  bootstrap.bin               : ${fs.statSync(rootBoot).size} B (Civ VII + SmileBASIC ready!)`);
     log(`  ${attachTargetRel} : ${fs.statSync(sdAttach).size} B`);
-    log('  Features: PR #63 plugin-reload (v14) + PR #65 HEN hot-reload + PR #70 R-launch + Built-in LFS + meta.bin merge + loose IPS');
+    log('  Features: PR #47 S2E/CodeFS fix + #63 plugin-reload (v14) + #65 HEN hot-reload + #70 R-launch + #73 plugins rework + #78 attach FPS + Built-in LFS + meta.bin merge + loose IPS');
     log('');
     log('DONE! Patched kaiHEN ready for Launch kaiHEN (SmileBASIC) or Install to SD / MTP (Civ VII):');
     log(`  ${outDir}`);
